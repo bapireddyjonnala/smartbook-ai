@@ -1,0 +1,903 @@
+{% extends "base.html" %}
+{% block title %}Owner Command Center — Booking &amp; Risk Studio{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Owner Command Center</h1>
+    <p class="subtitle">Real-time KPIs, booking management, slot controls, and explainable no-show intelligence.</p>
+  </div>
+  <div class="actions">
+    <button type="button" id="refresh-all-btn" class="btn btn-secondary btn-sm">Refresh</button>
+    <button type="button" id="export-csv-btn" class="btn btn-sm">Export CSV</button>
+  </div>
+</div>
+
+<div id="owner-guard" class="card hidden">
+  <p class="empty">Owner sign-in required. <a href="/login">Sign in as an owner</a> to access the Command Center.</p>
+</div>
+
+<div id="owner-panel" class="hidden">
+  <div class="dash-tabs" role="tablist">
+    <button type="button" class="dash-tab active" data-tab="overview">Overview &amp; Analytics</button>
+    <button type="button" class="dash-tab" data-tab="bookings">Bookings</button>
+    <button type="button" class="dash-tab" data-tab="catalog">Services &amp; Slots</button>
+    <button type="button" class="dash-tab" data-tab="ml">ML Intelligence</button>
+  </div>
+
+  <!-- TAB: OVERVIEW -->
+  <section id="tab-overview">
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">Total Bookings</div><div class="kpi-value" id="kpi-total">—</div><div class="kpi-sub" id="kpi-finalized"></div></div>
+      <div class="kpi-card"><div class="kpi-label">No-Show Rate</div><div class="kpi-value danger" id="kpi-ns-rate">—</div><div class="kpi-sub" id="kpi-ns-count"></div></div>
+      <div class="kpi-card"><div class="kpi-label">Revenue Realized</div><div class="kpi-value ok" id="kpi-rev-ok">—</div><div class="kpi-sub">Completed appointments</div></div>
+      <div class="kpi-card"><div class="kpi-label">Revenue Lost</div><div class="kpi-value danger" id="kpi-rev-lost">—</div><div class="kpi-sub">From no-shows</div></div>
+      <div class="kpi-card"><div class="kpi-label">Upcoming Booked</div><div class="kpi-value accent" id="kpi-upcoming">—</div><div class="kpi-sub" id="kpi-rev-up"></div></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>No-Show Rate by Day of Week</h2>
+        <div id="chart-days"><p class="empty">Loading...</p></div>
+      </div>
+      <div class="card">
+        <h2>No-Show Rate by Service</h2>
+        <div id="chart-services"><p class="empty">Loading...</p></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:1.25rem;">
+      <h2>No-Show Risk Heatmap by Hour</h2>
+      <div id="heatmap-hours" class="heatmap"><p class="empty">Loading...</p></div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0;">High-Risk Upcoming Watchlist</h2>
+          <span id="watchlist-badge" class="badge">AI</span>
+        </div>
+        <div id="watchlist-wrap" class="table-wrap"><p class="empty">Loading...</p></div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <h2 style="margin:0;">Live Activity Feed</h2>
+          <span class="badge badge-low">Real-time SSE</span>
+        </div>
+        <div id="live-feed" class="feed-list"><p class="empty">Waiting for live events...</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB: BOOKINGS -->
+  <section id="tab-bookings" class="hidden">
+    <div class="card">
+      <div class="toolbar">
+        <div class="pill-bar">
+          <button type="button" class="pill active" data-bfilter="">All</button>
+          <button type="button" class="pill" data-bfilter="booked">Booked</button>
+          <button type="button" class="pill" data-bfilter="completed">Completed</button>
+          <button type="button" class="pill" data-bfilter="no_show">No-Show</button>
+          <button type="button" class="pill" data-bfilter="cancelled">Cancelled</button>
+        </div>
+        <input type="search" id="booking-search" placeholder="Search email, service, or #ID..." />
+      </div>
+      <div id="owner-bookings-wrap" class="table-wrap"><p class="empty">Loading bookings...</p></div>
+    </div>
+  </section>
+
+  <!-- TAB: SERVICES & SLOTS -->
+  <section id="tab-catalog" class="hidden">
+    <div class="grid-2">
+      <div class="card">
+        <h2>Create Service</h2>
+        <form id="service-form">
+          <label for="svc-name">Service Name</label>
+          <input id="svc-name" required maxlength="120" placeholder="e.g. Beard Trim" />
+          <div class="grid-2" style="margin-bottom:0;">
+            <div>
+              <label for="svc-duration">Duration (min)</label>
+              <input id="svc-duration" type="number" min="1" value="30" required />
+            </div>
+            <div>
+              <label for="svc-price">Price ($)</label>
+              <input id="svc-price" type="number" min="0" step="0.01" value="35.00" required />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-sm">Add Service</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Create Time Slot</h2>
+        <form id="slot-form">
+          <label for="slot-service">Service</label>
+          <select id="slot-service" required></select>
+          <div class="grid-2" style="margin-bottom:0;">
+            <div>
+              <label for="slot-start">Start Time (UTC ISO sent)</label>
+              <input id="slot-start" type="datetime-local" required />
+            </div>
+            <div>
+              <label for="slot-capacity">Capacity</label>
+              <input id="slot-capacity" type="number" min="1" value="2" required />
+            </div>
+          </div>
+          <div class="checkbox-row">
+            <input id="slot-blocked" type="checkbox" />
+            <label for="slot-blocked" style="margin:0;">Start blocked</label>
+          </div>
+          <button type="submit" class="btn btn-sm">Add Slot</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:1.25rem;">
+      <h2>All Services</h2>
+      <div id="owner-services-wrap" class="table-wrap"><p class="empty">Loading services...</p></div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <h2 style="margin:0;">Recent &amp; Upcoming Time Slots</h2>
+        <select id="slot-service-filter" style="width:auto; margin:0;">
+          <option value="">All services</option>
+        </select>
+      </div>
+      <div id="owner-slots-wrap" class="table-wrap"><p class="empty">Loading slots...</p></div>
+    </div>
+  </section>
+
+  <!-- TAB: ML INTELLIGENCE -->
+  <section id="tab-ml" class="hidden">
+    <div class="card" style="margin-bottom:1.25rem;">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0;">No-Show Prediction Model</h2>
+          <p class="subtitle" style="margin:0.15rem 0 0;">StandardScaler + OneHotEncoder + Balanced Logistic Regression</p>
+        </div>
+        <button type="button" id="retrain-btn" class="btn btn-sm">Retrain Model Now</button>
+      </div>
+      <div class="kpi-grid" style="margin-bottom:0;">
+        <div class="kpi-card"><div class="kpi-label">ROC-AUC</div><div class="kpi-value accent" id="ml-auc">—</div></div>
+        <div class="kpi-card"><div class="kpi-label">Accuracy</div><div class="kpi-value" id="ml-acc">—</div></div>
+        <div class="kpi-card"><div class="kpi-label">Training Samples</div><div class="kpi-value" id="ml-samples">—</div></div>
+        <div class="kpi-card"><div class="kpi-label">Base No-Show Rate</div><div class="kpi-value" id="ml-rate">—</div></div>
+      </div>
+      <p id="ml-trained-at" class="meta" style="margin:0.85rem 0 0;"></p>
+    </div>
+
+    <div class="card" style="margin-bottom:1.25rem;">
+      <h2>Global Feature Influence (Logistic Regression Weights)</h2>
+      <p class="subtitle" style="margin:0 0 1rem;">Red pushes no-show risk higher; green reduces risk.</p>
+      <div id="ml-coefs"><p class="empty">Loading model weights...</p></div>
+    </div>
+
+    <div class="card">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0;">What-If No-Show Risk Simulator</h2>
+          <p class="subtitle" style="margin:0.15rem 0 0;">Drag sliders to predict risk in real time using your live trained model.</p>
+        </div>
+        <span class="badge badge-booked">Interactive</span>
+      </div>
+      <div class="sim-grid">
+        <div>
+          <label for="sim-service">Service Type</label>
+          <select id="sim-service"></select>
+
+          <label for="sim-day">Day of Week</label>
+          <select id="sim-day">
+            <option value="0">Monday</option>
+            <option value="1">Tuesday</option>
+            <option value="2">Wednesday</option>
+            <option value="3">Thursday</option>
+            <option value="4" selected>Friday</option>
+            <option value="5">Saturday</option>
+            <option value="6">Sunday</option>
+          </select>
+
+          <div class="slider-label"><span>Appointment Hour</span><span id="sim-hour-val">17:00</span></div>
+          <input id="sim-hour" type="range" min="8" max="20" value="17" />
+
+          <div class="slider-label"><span>Lead Time (days booked ahead)</span><span id="sim-lead-val">10 days</span></div>
+          <input id="sim-lead" type="range" min="0" max="30" step="1" value="10" />
+
+          <div class="slider-label"><span>Customer Past No-Shows</span><span id="sim-ns-val">1</span></div>
+          <input id="sim-ns" type="range" min="0" max="8" value="1" />
+        </div>
+
+        <div id="sim-output" class="card" style="background:var(--bg-elev); box-shadow:none;">
+          <p class="empty">Adjust any control to run live risk simulation...</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let allBookings = [];
+  let bookingStatusFilter = "";
+  const riskCache = {};
+
+  async function initOwner() {
+    const user = await window.navReady;
+    if (!user || user.role !== "owner") {
+      document.getElementById("owner-guard").classList.remove("hidden");
+      return;
+    }
+    document.getElementById("owner-panel").classList.remove("hidden");
+    await refreshAll();
+  }
+
+  async function refreshAll() {
+    await Promise.all([
+      loadAnalytics(),
+      loadBookings(),
+      loadServices(),
+      loadSlots(),
+      loadMlMetrics(),
+      loadRecentFeed(),
+    ]);
+    runSimulation();
+  }
+
+  // Tabs
+  document.querySelectorAll(".dash-tab").forEach((tab) => {
+    tab.onclick = () => {
+      document.querySelectorAll(".dash-tab").forEach((t) => t.classList.toggle("active", t === tab));
+      ["overview", "bookings", "catalog", "ml"].forEach((name) => {
+        document.getElementById(`tab-${name}`).classList.toggle("hidden", tab.dataset.tab !== name);
+      });
+    };
+  });
+
+  // Overview & SVG Charts
+  function renderBarChartSvg(items, labelKey, valueKey) {
+    if (!items.length) return `<p class="empty">No finalized booking data yet.</p>`;
+    const w = 460;
+    const h = 210;
+    const padL = 38;
+    const padB = 34;
+    const padT = 18;
+    const padR = 12;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const maxVal = Math.max(0.2, ...items.map((d) => Number(d[valueKey] || 0)));
+    const barSlot = plotW / items.length;
+    const barW = Math.min(48, barSlot * 0.62);
+
+    const gridLines = [0, 0.5, 1].map((frac) => {
+      const y = padT + plotH * (1 - frac);
+      const pct = Math.round(maxVal * frac * 100);
+      return `
+        <line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="3,3" />
+        <text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${pct}%</text>
+      `;
+    }).join("");
+
+    const bars = items.map((item, i) => {
+      const val = Number(item[valueKey] || 0);
+      const bh = Math.max(2, (val / maxVal) * plotH);
+      const x = padL + i * barSlot + (barSlot - barW) / 2;
+      const y = padT + plotH - bh;
+      const fill = val >= 0.45 ? "var(--danger)" : val >= 0.28 ? "var(--warn)" : "var(--primary)";
+      const label = escapeHtml(String(item[labelKey]).slice(0, 12));
+      return `
+        <g>
+          <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="5" fill="${fill}" opacity="0.9">
+            <title>${label}: ${formatPct(val)}</title>
+          </rect>
+          <text x="${x + barW / 2}" y="${y - 4}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--text)">${Math.round(val * 100)}%</text>
+          <text x="${x + barW / 2}" y="${h - 12}" text-anchor="middle" font-size="10" fill="var(--muted)">${label}</text>
+        </g>
+      `;
+    }).join("");
+
+    return `<svg viewBox="0 0 ${w} ${h}" class="svg-chart">${gridLines}${bars}</svg>`;
+  }
+
+  async function loadAnalytics() {
+    try {
+      const data = await apiFetch("/owner/analytics");
+      const k = data.kpis;
+      document.getElementById("kpi-total").textContent = k.total_bookings;
+      document.getElementById("kpi-finalized").textContent = `${k.finalized} finalized · ${k.cancelled} cancelled`;
+      document.getElementById("kpi-ns-rate").textContent = formatPct(k.no_show_rate);
+      document.getElementById("kpi-ns-count").textContent = `${k.no_shows} no-shows of ${k.finalized}`;
+      document.getElementById("kpi-rev-ok").textContent = formatMoney(k.revenue_realized);
+      document.getElementById("kpi-rev-lost").textContent = formatMoney(k.revenue_lost);
+      document.getElementById("kpi-upcoming").textContent = k.upcoming_booked;
+      document.getElementById("kpi-rev-up").textContent = `${formatMoney(k.revenue_upcoming)} booked`;
+
+      document.getElementById("chart-days").innerHTML = renderBarChartSvg(data.by_day, "day", "no_show_rate");
+      document.getElementById("chart-services").innerHTML = renderBarChartSvg(data.by_service, "service_name", "no_show_rate");
+
+      const heat = document.getElementById("heatmap-hours");
+      if (!data.by_hour.length) {
+        heat.innerHTML = `<p class="empty">No finalized booking hours yet.</p>`;
+      } else {
+        heat.innerHTML = data.by_hour.map((h) => {
+          const r = h.no_show_rate;
+          const alpha = Math.min(0.45, 0.08 + r * 0.65);
+          const bg = r >= 0.4 ? `rgba(220,38,38,${alpha})` : r >= 0.25 ? `rgba(217,119,6,${alpha})` : `rgba(15,118,110,${alpha})`;
+          return `
+            <div class="heat-cell" style="background:${bg};">
+              <strong>${h.label}</strong>
+              <span>${formatPct(r)} (${h.no_shows}/${h.finalized})</span>
+            </div>
+          `;
+        }).join("");
+      }
+
+      const wlBadge = document.getElementById("watchlist-badge");
+      const wlWrap = document.getElementById("watchlist-wrap");
+      if (!data.model_ready) {
+        wlBadge.className = "badge badge-medium";
+        wlBadge.textContent = "Model Untrained";
+        wlWrap.innerHTML = `<p class="empty">Train the model in the <strong>ML Intelligence</strong> tab to enable risk scoring.</p>`;
+      } else if (!data.at_risk_upcoming.length) {
+        wlBadge.className = "badge badge-low";
+        wlBadge.textContent = "AI Ready";
+        wlWrap.innerHTML = `<p class="empty">No upcoming active bookings to score yet.</p>`;
+      } else {
+        wlBadge.className = "badge badge-low";
+        wlBadge.textContent = `Top ${data.at_risk_upcoming.length}`;
+        wlWrap.innerHTML = `
+          <table>
+            <thead><tr><th>Booking</th><th>Customer</th><th>Service</th><th>Starts</th><th>Risk</th><th></th></tr></thead>
+            <tbody>
+              ${data.at_risk_upcoming.map((w) => `
+                <tr>
+                  <td>#${w.booking_id}</td>
+                  <td>${escapeHtml(w.customer_email || "—")}</td>
+                  <td>${escapeHtml(w.service_name || "—")}</td>
+                  <td>${formatDateTime(w.slot_starts_at)}</td>
+                  <td><span class="badge badge-${w.risk_level}">${formatPct(w.no_show_probability)} · ${w.risk_level}</span></td>
+                  <td><button type="button" class="btn btn-secondary btn-sm" onclick="inspectRisk(${w.booking_id})">Explain</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  // Bookings
+  async function loadBookings() {
+    try {
+      const q = bookingStatusFilter ? `?status=${encodeURIComponent(bookingStatusFilter)}` : "";
+      allBookings = await apiFetch(`/owner/bookings${q}`);
+      renderBookingsTable();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderBookingsTable() {
+    const wrap = document.getElementById("owner-bookings-wrap");
+    const term = document.getElementById("booking-search").value.trim().toLowerCase();
+    const filtered = term
+      ? allBookings.filter((b) =>
+          String(b.id).includes(term) ||
+          (b.customer_email || "").toLowerCase().includes(term) ||
+          (b.service_name || "").toLowerCase().includes(term)
+        )
+      : allBookings;
+
+    if (!filtered.length) {
+      wrap.innerHTML = `<p class="empty">No bookings match your search.</p>`;
+      return;
+    }
+
+    wrap.innerHTML = `
+      <table>
+        <thead><tr><th>ID</th><th>Customer</th><th>Service</th><th>Appointment</th><th>Price</th><th>Status</th><th>Risk</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${filtered.map((b) => {
+            const cached = riskCache[b.id];
+            const riskCell = cached
+              ? `<button type="button" class="badge badge-${cached.risk_level}" style="border:none; cursor:pointer;" onclick="inspectRisk(${b.id})">${formatPct(cached.no_show_probability)} · ${cached.risk_level}</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" onclick="inspectRisk(${b.id})">Analyze</button>`;
+            const acts = b.status === "booked"
+              ? `
+                <button type="button" class="btn btn-sm" onclick="setBookingStatus(${b.id}, 'completed')">Complete</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="setBookingStatus(${b.id}, 'no_show')">No-Show</button>
+              `
+              : `<span class="empty">—</span>`;
+            return `
+              <tr>
+                <td>#${b.id}</td>
+                <td>${escapeHtml(b.customer_email || `User #${b.user_id}`)}</td>
+                <td>${escapeHtml(b.service_name || `Service #${b.service_id}`)}</td>
+                <td>${formatDateTime(b.slot_starts_at)}</td>
+                <td>${b.service_price != null ? formatMoney(b.service_price) : "—"}</td>
+                <td><span class="badge badge-${b.status}">${b.status.replace("_", " ")}</span></td>
+                <td>${riskCell}</td>
+                <td><div class="actions">${acts}</div></td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    `;
+  }
+
+  window.setBookingStatus = async (bookingId, status) => {
+    try {
+      await apiFetch(`/owner/bookings/${bookingId}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      showToast(`Booking #${bookingId} marked ${status.replace("_", " ")}.`, "ok");
+      await Promise.all([loadBookings(), loadAnalytics()]);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  window.inspectRisk = async (bookingId) => {
+    try {
+      const data = await apiFetch(`/owner/bookings/${bookingId}/risk`);
+      riskCache[bookingId] = data;
+      renderBookingsTable();
+
+      const pct = Math.round(data.no_show_probability * 100);
+      const circ = 2 * Math.PI * 30;
+      const dash = (data.no_show_probability * circ).toFixed(1);
+      const color = data.risk_level === "high" ? "var(--danger)" : data.risk_level === "medium" ? "var(--warn)" : "var(--ok)";
+      const maxAbs = Math.max(0.1, ...(data.top_factors || []).map((f) => Math.abs(f.contribution)));
+
+      const factorsHtml = (data.top_factors || []).length
+        ? data.top_factors.map((f) => {
+            const w = Math.min(100, Math.round((Math.abs(f.contribution) / maxAbs) * 100));
+            const cls = f.direction === "increases_risk" ? "factor-bar-risk" : "factor-bar-safe";
+            const sign = f.contribution > 0 ? "+" : "";
+            return `
+              <div class="factor-row">
+                <div class="factor-head">
+                  <span>${escapeHtml(f.label)}</span>
+                  <strong>${sign}${f.contribution.toFixed(3)}</strong>
+                </div>
+                <div class="factor-track"><div class="${cls}" style="width:${w}%;"></div></div>
+              </div>
+            `;
+          }).join("")
+        : `<p class="empty">No strong local factors detected.</p>`;
+
+      openModal(
+        `No-Show Risk — Booking #${bookingId}`,
+        `
+          <div class="risk-head">
+            <svg class="risk-ring" viewBox="0 0 76 76">
+              <circle cx="38" cy="38" r="30" fill="none" stroke="var(--bg-elev)" stroke-width="8"></circle>
+              <circle cx="38" cy="38" r="30" fill="none" stroke="${color}" stroke-width="8"
+                stroke-dasharray="${dash} ${circ.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 38 38)"></circle>
+              <text x="38" y="42" text-anchor="middle" font-size="15" font-weight="800" fill="var(--text)">${pct}%</text>
+            </svg>
+            <div>
+              <span class="badge badge-${data.risk_level}" style="margin-bottom:0.35rem;">${data.risk_level} risk</span>
+              <div class="meta" style="margin:0;">
+                Lead time: <strong>${Number(data.features.lead_time_days).toFixed(1)}d</strong> &middot;
+                Past no-shows: <strong>${data.features.past_no_show_count}</strong> &middot;
+                Hour: <strong>${data.features.hour}:00</strong>
+              </div>
+            </div>
+          </div>
+          <h3>Top Contributing Factors</h3>
+          ${data.recommendation ? `<div class="recommendation-box">${escapeHtml(data.recommendation)}</div>` : ""}
+          ${factorsHtml}
+        `
+      );
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  document.querySelectorAll(".pill[data-bfilter]").forEach((pill) => {
+    pill.onclick = () => {
+      bookingStatusFilter = pill.dataset.bfilter;
+      document.querySelectorAll(".pill[data-bfilter]").forEach((p) => p.classList.toggle("active", p === pill));
+      loadBookings();
+    };
+  });
+  document.getElementById("booking-search").oninput = renderBookingsTable;
+
+  // CSV export (authenticated fetch -> Blob download)
+  document.getElementById("export-csv-btn").onclick = async () => {
+    try {
+      const q = bookingStatusFilter ? `?status=${encodeURIComponent(bookingStatusFilter)}` : "";
+      const resp = await fetch(`/owner/bookings/export.csv${q}`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      if (!resp.ok) throw new Error("Failed to export CSV.");
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "bookings_export.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("CSV exported.", "ok");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  // Services & Slots
+  async function loadServices() {
+    const services = await apiFetch("/owner/services");
+    const activeSelect = document.getElementById("slot-service");
+    const filterSelect = document.getElementById("slot-service-filter");
+    activeSelect.innerHTML = services
+      .filter((s) => s.active)
+      .map((s) => `<option value="${s.id}">${escapeHtml(s.name)} (${s.duration_minutes}m)</option>`)
+      .join("");
+    const prev = filterSelect.value;
+    filterSelect.innerHTML = `<option value="">All services</option>` +
+      services.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join("");
+    filterSelect.value = prev;
+
+    const simSelect = document.getElementById("sim-service");
+    if (simSelect) {
+      const prevSim = simSelect.value;
+      simSelect.innerHTML = services
+        .map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.name)}</option>`)
+        .join("");
+      if (prevSim) simSelect.value = prevSim;
+    }
+
+    const wrap = document.getElementById("owner-services-wrap");
+    wrap.innerHTML = `
+      <table>
+        <thead><tr><th>ID</th><th>Name</th><th>Duration</th><th>Price</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          ${services.map((s) => `
+            <tr>
+              <td>#${s.id}</td>
+              <td><strong>${escapeHtml(s.name)}</strong></td>
+              <td>${s.duration_minutes} min</td>
+              <td>${formatMoney(s.price)}</td>
+              <td><span class="badge ${s.active ? "badge-completed" : "badge-cancelled"}">${s.active ? "Active" : "Inactive"}</span></td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="toggleService(${s.id}, ${!s.active})">
+                  ${s.active ? "Deactivate" : "Activate"}
+                </button>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    `;
+  }
+
+  window.toggleService = async (id, active) => {
+    try {
+      await apiFetch(`/owner/services/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active }),
+      });
+      showToast(`Service ${active ? "activated" : "deactivated"}.`, "ok");
+      loadServices();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  async function loadSlots() {
+    const svcId = document.getElementById("slot-service-filter").value;
+    const q = svcId ? `?service_id=${encodeURIComponent(svcId)}&limit=80` : "?limit=80";
+    const slots = await apiFetch(`/owner/slots${q}`);
+    const wrap = document.getElementById("owner-slots-wrap");
+    if (!slots.length) {
+      wrap.innerHTML = `<p class="empty">No time slots yet.</p>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <table>
+        <thead><tr><th>ID</th><th>Service</th><th>Start Time</th><th>Occupancy</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          ${slots.map((s) => {
+            const pct = s.capacity ? Math.round((s.booked_count / s.capacity) * 100) : 0;
+            const fillCls = pct >= 100 ? "danger" : pct >= 50 ? "warn" : "";
+            return `
+              <tr>
+                <td>#${s.id}</td>
+                <td>${escapeHtml(s.service_name || `Service #${s.service_id}`)}</td>
+                <td>${formatDateTime(s.starts_at)}</td>
+                <td style="min-width:130px;">
+                  <div style="font-size:0.78rem; margin-bottom:2px;">${s.booked_count} / ${s.capacity} booked</div>
+                  <div class="progress"><div class="progress-fill ${fillCls}" style="width:${pct}%;"></div></div>
+                </td>
+                <td><span class="badge ${s.is_blocked ? "badge-no_show" : "badge-completed"}">${s.is_blocked ? "Blocked" : "Open"}</span></td>
+                <td>
+                  <button type="button" class="btn btn-secondary btn-sm" onclick="toggleSlot(${s.id}, ${!s.is_blocked})">
+                    ${s.is_blocked ? "Unblock" : "Block"}
+                  </button>
+                </td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    `;
+  }
+
+  window.toggleSlot = async (id, is_blocked) => {
+    try {
+      await apiFetch(`/owner/slots/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_blocked }),
+      });
+      showToast(`Slot #${id} ${is_blocked ? "blocked" : "unblocked"}.`, "ok");
+      loadSlots();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  document.getElementById("slot-service-filter").onchange = loadSlots;
+
+  document.getElementById("service-form").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await apiFetch("/owner/services", {
+        method: "POST",
+        body: JSON.stringify({
+          name: document.getElementById("svc-name").value,
+          duration_minutes: Number(document.getElementById("svc-duration").value),
+          price: document.getElementById("svc-price").value,
+          active: true,
+        }),
+      });
+      showToast("Service created.", "ok");
+      e.target.reset();
+      loadServices();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  document.getElementById("slot-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const raw = document.getElementById("slot-start").value;
+    try {
+      await apiFetch("/owner/slots", {
+        method: "POST",
+        body: JSON.stringify({
+          service_id: Number(document.getElementById("slot-service").value),
+          starts_at: new Date(raw).toISOString(),
+          capacity: Number(document.getElementById("slot-capacity").value),
+          is_blocked: document.getElementById("slot-blocked").checked,
+        }),
+      });
+      showToast("Time slot created.", "ok");
+      e.target.reset();
+      loadSlots();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  // ML Intelligence
+  function renderMlMetrics(data) {
+    document.getElementById("ml-auc").textContent = data.metrics?.roc_auc != null ? data.metrics.roc_auc.toFixed(4) : "—";
+    document.getElementById("ml-acc").textContent = data.metrics?.accuracy != null ? formatPct(data.metrics.accuracy) : "—";
+    document.getElementById("ml-samples").textContent = data.sample_count ?? "—";
+    document.getElementById("ml-rate").textContent = data.no_show_rate != null ? formatPct(data.no_show_rate) : "—";
+    document.getElementById("ml-trained-at").textContent = data.trained_at
+      ? `Last trained: ${formatDateTime(data.trained_at)}`
+      : "";
+
+    const coefWrap = document.getElementById("ml-coefs");
+    const coefs = data.coefficients || [];
+    if (!coefs.length) {
+      coefWrap.innerHTML = `<p class="empty">No coefficients available.</p>`;
+      return;
+    }
+    const maxAbs = Math.max(0.1, ...coefs.map((c) => Math.abs(c.coefficient)));
+    coefWrap.innerHTML = coefs.map((c) => {
+      const w = Math.min(100, Math.round((Math.abs(c.coefficient) / maxAbs) * 100));
+      const cls = c.direction === "increases_risk" ? "factor-bar-risk" : "factor-bar-safe";
+      const sign = c.coefficient > 0 ? "+" : "";
+      return `
+        <div class="factor-row">
+          <div class="factor-head">
+            <span><strong>${escapeHtml(c.label)}</strong></span>
+            <span>${sign}${c.coefficient.toFixed(4)} (${c.direction === "increases_risk" ? "higher risk" : "lower risk"})</span>
+          </div>
+          <div class="factor-track"><div class="${cls}" style="width:${w}%;"></div></div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  async function loadMlMetrics() {
+    try {
+      const data = await apiFetch("/owner/ml/metrics");
+      renderMlMetrics(data);
+    } catch (err) {
+      document.getElementById("ml-coefs").innerHTML = `<p class="empty">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  document.getElementById("retrain-btn").onclick = async () => {
+    const btn = document.getElementById("retrain-btn");
+    btn.disabled = true;
+    btn.textContent = "Training...";
+    try {
+      const data = await apiFetch("/owner/ml/retrain", { method: "POST" });
+      renderMlMetrics(data);
+      Object.keys(riskCache).forEach((k) => delete riskCache[k]);
+      await loadAnalytics();
+      showToast(`Model retrained on ${data.sample_count} bookings (AUC: ${data.metrics?.roc_auc ?? "n/a"}).`, "ok");
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Retrain Model Now";
+    }
+  };
+
+  document.getElementById("refresh-all-btn").onclick = () => {
+    refreshAll();
+    showToast("Dashboard refreshed.", "info");
+  };
+
+  // Live Activity Feed
+  let feedEvents = [];
+
+  function describeEvent(evt) {
+    const d = evt.data || {};
+    switch (evt.type) {
+      case "booking.created":
+        return `New booking #${d.booking_id} (${d.service_name || "Service"}) · ${d.remaining_capacity} left`;
+      case "booking.cancelled":
+        return `Booking #${d.booking_id} cancelled · slot #${d.slot_id} reopened (${d.remaining_capacity} left)`;
+      case "booking.status_updated":
+        return `Booking #${d.booking_id} marked ${String(d.status || "").replace("_", " ")}`;
+      case "slot.created":
+        return `New slot #${d.slot_id} created for ${d.service_name || "service"} (cap ${d.capacity})`;
+      case "slot.updated":
+        return `Slot #${d.slot_id} ${d.is_blocked ? "blocked" : "updated"} (cap ${d.capacity})`;
+      case "service.updated":
+        return `Service "${d.service_name}" ${d.active ? "updated / active" : "deactivated"}`;
+      case "model.retrained":
+        return `ML model retrained (${d.sample_count} samples, AUC ${d.roc_auc ?? "n/a"})`;
+      default:
+        return evt.type;
+    }
+  }
+
+  function renderFeed() {
+    const el = document.getElementById("live-feed");
+    if (!feedEvents.length) {
+      el.innerHTML = `<p class="empty">Waiting for live events...</p>`;
+      return;
+    }
+    el.innerHTML = feedEvents.slice(0, 15).map((evt) => {
+      const time = evt.timestamp ? formatTime(evt.timestamp) : "now";
+      return `
+        <div class="feed-item">
+          <span>${escapeHtml(describeEvent(evt))}</span>
+          <span class="feed-time">${escapeHtml(time)}</span>
+        </div>
+      `;
+    }).join("");
+  }
+
+  async function loadRecentFeed() {
+    try {
+      const res = await fetch("/events/recent");
+      if (!res.ok) return;
+      const data = await res.json();
+      feedEvents = data.events || [];
+      renderFeed();
+    } catch {}
+  }
+
+  // What-If Risk Simulator
+  let simTimer = null;
+  function scheduleSimulation() {
+    document.getElementById("sim-hour-val").textContent = `${String(document.getElementById("sim-hour").value).padStart(2, "0")}:00`;
+    const lead = Number(document.getElementById("sim-lead").value);
+    document.getElementById("sim-lead-val").textContent = `${lead} day${lead === 1 ? "" : "s"}`;
+    document.getElementById("sim-ns-val").textContent = document.getElementById("sim-ns").value;
+    clearTimeout(simTimer);
+    simTimer = setTimeout(runSimulation, 120);
+  }
+
+  async function runSimulation() {
+    const svcEl = document.getElementById("sim-service");
+    const out = document.getElementById("sim-output");
+    if (!svcEl || !svcEl.value || !getToken()) return;
+    try {
+      const data = await apiFetch("/owner/ml/simulate", {
+        method: "POST",
+        body: JSON.stringify({
+          service_type: svcEl.value,
+          day_of_week: Number(document.getElementById("sim-day").value),
+          hour: Number(document.getElementById("sim-hour").value),
+          lead_time_days: Number(document.getElementById("sim-lead").value),
+          past_no_show_count: Number(document.getElementById("sim-ns").value),
+        }),
+      });
+      const pct = Math.round(data.no_show_probability * 100);
+      const circ = 2 * Math.PI * 30;
+      const dash = (data.no_show_probability * circ).toFixed(1);
+      const color = data.risk_level === "high" ? "var(--danger)" : data.risk_level === "medium" ? "var(--warn)" : "var(--ok)";
+      const maxAbs = Math.max(0.1, ...(data.top_factors || []).map((f) => Math.abs(f.contribution)));
+
+      const factorsHtml = (data.top_factors || []).map((f) => {
+        const w = Math.min(100, Math.round((Math.abs(f.contribution) / maxAbs) * 100));
+        const cls = f.direction === "increases_risk" ? "factor-bar-risk" : "factor-bar-safe";
+        const sign = f.contribution > 0 ? "+" : "";
+        return `
+          <div class="factor-row">
+            <div class="factor-head"><span>${escapeHtml(f.label)}</span><strong>${sign}${f.contribution.toFixed(3)}</strong></div>
+            <div class="factor-track"><div class="${cls}" style="width:${w}%;"></div></div>
+          </div>
+        `;
+      }).join("");
+
+      out.innerHTML = `
+        <div class="risk-head">
+          <svg class="risk-ring" viewBox="0 0 76 76">
+            <circle cx="38" cy="38" r="30" fill="none" stroke="var(--surface)" stroke-width="8"></circle>
+            <circle cx="38" cy="38" r="30" fill="none" stroke="${color}" stroke-width="8"
+              stroke-dasharray="${dash} ${circ.toFixed(1)}" stroke-linecap="round" transform="rotate(-90 38 38)"
+              style="transition:stroke-dasharray 0.35s ease;"></circle>
+            <text x="38" y="42" text-anchor="middle" font-size="15" font-weight="800" fill="var(--text)">${pct}%</text>
+          </svg>
+          <div>
+            <span class="badge badge-${data.risk_level}">${data.risk_level} risk</span>
+            <p class="meta" style="margin:0.3rem 0 0;">Live probability: <strong>${formatPct(data.no_show_probability)}</strong></p>
+          </div>
+        </div>
+        <div class="recommendation-box">${escapeHtml(data.recommendation)}</div>
+        ${factorsHtml}
+      `;
+    } catch (err) {
+      out.innerHTML = `<p class="empty">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  ["sim-service", "sim-day", "sim-hour", "sim-lead", "sim-ns"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("input", scheduleSimulation);
+  });
+
+  // Owner quick commands for Ctrl+K palette
+  window.extraCommands = [
+    { label: "Tab: Overview & Analytics", hint: "owner", run: () => { document.querySelector('[data-tab="overview"]').click(); closeModal(); } },
+    { label: "Tab: Bookings Management", hint: "owner", run: () => { document.querySelector('[data-tab="bookings"]').click(); closeModal(); } },
+    { label: "Tab: Services & Slots", hint: "owner", run: () => { document.querySelector('[data-tab="catalog"]').click(); closeModal(); } },
+    { label: "Tab: ML Intelligence & What-If Simulator", hint: "owner", run: () => { document.querySelector('[data-tab="ml"]').click(); closeModal(); } },
+    { label: "Export Bookings CSV", hint: "action", run: () => { document.getElementById("export-csv-btn").click(); closeModal(); } },
+    { label: "Retrain ML Model Now", hint: "action", run: () => { document.getElementById("retrain-btn").click(); closeModal(); } },
+  ];
+
+  // Subscribe to real-time SSE events
+  window.onLiveEvent((evt) => {
+    feedEvents.unshift(evt);
+    feedEvents = feedEvents.slice(0, 25);
+    renderFeed();
+    if (evt.type === "booking.created" || evt.type === "booking.cancelled") {
+      showToast(describeEvent(evt), "info");
+    }
+    loadAnalytics();
+    loadBookings();
+    if (evt.type.startsWith("slot.") || evt.type.startsWith("booking.")) loadSlots();
+    if (evt.type === "service.updated") loadServices();
+    if (evt.type === "model.retrained") { loadMlMetrics(); runSimulation(); }
+  });
+
+  initOwner();
+</script>
+{% endblock %}

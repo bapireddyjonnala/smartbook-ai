@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Booking &amp; Risk Studio{% endblock %}</title>
+  <script>
+    (function () {
+      const saved = localStorage.getItem("booking_app_theme");
+      if (saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="nav-inner">
+      <a href="/" class="brand">
+        <span class="brand-mark">BR</span>
+        <span>Booking &amp; Risk Studio</span>
+      </a>
+      <nav class="nav-links">
+        <a href="/" class="nav-link" data-nav="/">Book</a>
+        <a href="/my-bookings" id="nav-my-bookings" class="nav-link hidden" data-nav="/my-bookings">My Bookings</a>
+        <a href="/owner" id="nav-owner" class="nav-link hidden" data-nav="/owner">Command Center</a>
+        <a href="/docs" class="nav-link" target="_blank" rel="noopener">API Docs</a>
+      </nav>
+      <div class="nav-right">
+        <span id="live-pill" class="live-pill" title="Real-time Server-Sent Events connection">
+          <span class="live-dot"></span>
+          <span id="live-label">SYNC</span>
+        </span>
+        <button type="button" id="cmd-open-btn" class="kbd-hint" title="Quick Command Palette (Ctrl+K)">Ctrl+K</button>
+        <button type="button" id="theme-toggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme">&#9790;</button>
+        <span id="nav-user" class="nav-user hidden"></span>
+        <a href="/login" id="nav-login" class="btn btn-sm">Sign In</a>
+        <button type="button" id="nav-logout" class="btn btn-secondary btn-sm hidden">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modal-title" style="margin:0;">Details</h2>
+        <button type="button" id="modal-close" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script>
+    const TOKEN_KEY = "booking_app_token";
+    const THEME_KEY = "booking_app_theme";
+
+    function getToken() { return localStorage.getItem(TOKEN_KEY); }
+    function setToken(token) {
+      if (token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function formatDateTime(iso) {
+      if (!iso) return "—";
+      return new Date(iso).toLocaleString(undefined, {
+        weekday: "short", month: "short", day: "numeric",
+        hour: "2-digit", minute: "2-digit"
+      });
+    }
+
+    function formatTime(iso) {
+      return new Date(iso).toLocaleTimeString(undefined, {
+        hour: "2-digit", minute: "2-digit"
+      });
+    }
+
+    function formatDateHeading(iso) {
+      return new Date(iso).toLocaleDateString(undefined, {
+        weekday: "long", month: "short", day: "numeric"
+      });
+    }
+
+    function formatMoney(val) {
+      return `$${Number(val || 0).toFixed(2)}`;
+    }
+
+    function formatPct(val) {
+      return `${(Number(val || 0) * 100).toFixed(1)}%`;
+    }
+
+    function relativeTime(iso) {
+      if (!iso) return "";
+      const diffMs = new Date(iso).getTime() - Date.now();
+      const absMin = Math.round(Math.abs(diffMs) / 60000);
+      if (absMin < 60) return diffMs >= 0 ? `in ${absMin}m` : `${absMin}m ago`;
+      const absHr = Math.floor(absMin / 60);
+      const remMin = absMin % 60;
+      if (absHr < 48) return diffMs >= 0 ? `in ${absHr}h ${remMin}m` : `${absHr}h ago`;
+      const days = Math.floor(absHr / 24);
+      return diffMs >= 0 ? `in ${days}d` : `${days}d ago`;
+    }
+
+    function showToast(message, kind = "info") {
+      const container = document.getElementById("toast-container");
+      const toast = document.createElement("div");
+      toast.className = `toast toast-${kind}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        toast.style.transition = "opacity 0.25s";
+        setTimeout(() => toast.remove(), 260);
+      }, 4000);
+    }
+
+    // Backwards-compatible alias
+    const showFlash = showToast;
+    function clearFlash() {}
+
+    function openModal(title, html) {
+      document.getElementById("modal-title").textContent = title;
+      document.getElementById("modal-body").innerHTML = html;
+      document.getElementById("modal-backdrop").classList.remove("hidden");
+    }
+
+    function closeModal() {
+      document.getElementById("modal-backdrop").classList.add("hidden");
+    }
+
+    document.getElementById("modal-close").onclick = closeModal;
+    document.getElementById("modal-backdrop").addEventListener("click", (e) => {
+      if (e.target.id === "modal-backdrop") closeModal();
+    });
+
+    function syncThemeIcon() {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      document.getElementById("theme-toggle").innerHTML = isDark ? "&#9728;" : "&#9790;";
+    }
+
+    document.getElementById("theme-toggle").onclick = () => {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      const next = isDark ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem(THEME_KEY, next);
+      syncThemeIcon();
+    };
+    syncThemeIcon();
+
+    async function apiFetch(path, options = {}) {
+      const headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
+      const token = getToken();
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const response = await fetch(path, { ...options, headers });
+      const text = await response.text();
+      let data = null;
+      if (text) {
+        try { data = JSON.parse(text); } catch { data = { detail: text }; }
+      }
+      if (!response.ok) {
+        const msg = data && data.detail
+          ? (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail))
+          : `Request failed (${response.status})`;
+        const err = new Error(msg);
+        err.status = response.status;
+        throw err;
+      }
+      return data;
+    }
+
+    async function fetchCurrentUser() {
+      if (!getToken()) return null;
+      try { return await apiFetch("/auth/me"); }
+      catch { setToken(null); return null; }
+    }
+
+    async function initNav() {
+      document.querySelectorAll(".nav-link[data-nav]").forEach((link) => {
+        if (link.dataset.nav === window.location.pathname) link.classList.add("active");
+      });
+
+      const user = await fetchCurrentUser();
+      const loginEl = document.getElementById("nav-login");
+      const logoutEl = document.getElementById("nav-logout");
+      const myBookingsEl = document.getElementById("nav-my-bookings");
+      const ownerEl = document.getElementById("nav-owner");
+      const userEl = document.getElementById("nav-user");
+
+      if (user) {
+        loginEl.classList.add("hidden");
+        logoutEl.classList.remove("hidden");
+        myBookingsEl.classList.remove("hidden");
+        userEl.classList.remove("hidden");
+        userEl.textContent = `${user.email} · ${user.role}`;
+        if (user.role === "owner") ownerEl.classList.remove("hidden");
+      } else {
+        loginEl.classList.remove("hidden");
+        logoutEl.classList.add("hidden");
+        myBookingsEl.classList.add("hidden");
+        ownerEl.classList.add("hidden");
+        userEl.classList.add("hidden");
+      }
+
+      logoutEl.onclick = () => {
+        setToken(null);
+        window.location.href = "/login";
+      };
+      return user;
+    }
+
+    window.navReady = initNav();
+
+    // Real-time SSE listener bus
+    const _liveHandlers = new Set();
+    window.onLiveEvent = (handler) => _liveHandlers.add(handler);
+
+    function _setLiveState(connected, viewers) {
+      const pill = document.getElementById("live-pill");
+      const label = document.getElementById("live-label");
+      if (!pill || !label) return;
+      pill.classList.toggle("connected", connected);
+      if (connected) {
+        label.textContent = viewers > 1 ? `LIVE · ${viewers}` : "LIVE";
+      } else {
+        label.textContent = "OFFLINE";
+      }
+    }
+
+    function connectRealtime() {
+      if (!("EventSource" in window)) return;
+      const es = new EventSource("/events/stream");
+      const eventTypes = [
+        "connected",
+        "presence.updated",
+        "booking.created",
+        "booking.cancelled",
+        "booking.status_updated",
+        "slot.created",
+        "slot.updated",
+        "service.updated",
+        "model.retrained",
+      ];
+
+      eventTypes.forEach((type) => {
+        es.addEventListener(type, (e) => {
+          let payload = {};
+          try { payload = JSON.parse(e.data); } catch {}
+          if (type === "connected" || type === "presence.updated") {
+            _setLiveState(true, payload.data?.viewers || 1);
+            return;
+          }
+          _liveHandlers.forEach((fn) => {
+            try { fn(payload); } catch {}
+          });
+        });
+      });
+
+      es.onerror = () => _setLiveState(false, 0);
+    }
+
+    connectRealtime();
+
+    // Command Palette (Ctrl+K / Cmd+K)
+    function openCommandPalette() {
+      const commands = [
+        { label: "Go to Book Appointment", hint: "/", run: () => { window.location.href = "/"; } },
+        { label: "Go to My Bookings", hint: "/my-bookings", run: () => { window.location.href = "/my-bookings"; } },
+        { label: "Go to Owner Command Center", hint: "/owner", run: () => { window.location.href = "/owner"; } },
+        { label: "Open Interactive API Docs", hint: "/docs", run: () => { window.open("/docs", "_blank", "noopener"); } },
+        { label: "Toggle Dark / Light Theme", hint: "theme", run: () => { document.getElementById("theme-toggle").click(); closeModal(); } },
+        { label: "Sign In / Switch Account", hint: "/login", run: () => { window.location.href = "/login"; } },
+      ];
+      if (window.extraCommands && Array.isArray(window.extraCommands)) {
+        commands.unshift(...window.extraCommands);
+      }
+
+      openModal(
+        "Quick Commands",
+        `<input id="cmd-search" class="cmd-input" type="text" placeholder="Type to jump or run an action..." autofocus />
+         <div id="cmd-list" class="cmd-list"></div>`
+      );
+
+      const input = document.getElementById("cmd-search");
+      const list = document.getElementById("cmd-list");
+      const render = (term) => {
+        const q = term.trim().toLowerCase();
+        const matches = q ? commands.filter((c) => c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q)) : commands;
+        list.innerHTML = matches.length
+          ? matches.map((c, idx) => `<button type="button" class="cmd-item" data-idx="${idx}"><span>${escapeHtml(c.label)}</span><span class="meta" style="margin:0;">${escapeHtml(c.hint)}</span></button>`).join("")
+          : `<p class="empty">No matching commands.</p>`;
+        list.querySelectorAll(".cmd-item").forEach((btn) => {
+          btn.onclick = () => matches[Number(btn.dataset.idx)].run();
+        });
+      };
+      render("");
+      input.focus();
+      input.oninput = () => render(input.value);
+    }
+
+    document.getElementById("cmd-open-btn").onclick = openCommandPalette;
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openCommandPalette();
+      } else if (e.key === "Escape") {
+        closeModal();
+      }
+    });
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

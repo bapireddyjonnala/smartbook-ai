@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}My Bookings — Booking &amp; Risk Studio{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>My Bookings</h1>
+    <p class="subtitle">Track upcoming appointments and cancel free up to 2 hours before start.</p>
+  </div>
+  <a href="/" class="btn btn-sm">+ Book New Appointment</a>
+</div>
+
+<div class="kpi-grid" id="my-kpis">
+  <div class="kpi-card"><div class="kpi-label">Total</div><div class="kpi-value" id="mk-total">0</div></div>
+  <div class="kpi-card"><div class="kpi-label">Upcoming</div><div class="kpi-value accent" id="mk-booked">0</div></div>
+  <div class="kpi-card"><div class="kpi-label">Completed</div><div class="kpi-value ok" id="mk-completed">0</div></div>
+  <div class="kpi-card"><div class="kpi-label">Cancelled</div><div class="kpi-value" id="mk-cancelled">0</div></div>
+</div>
+
+<div class="pill-bar" style="margin-bottom:1rem;">
+  <button type="button" class="pill active" data-filter="all">All</button>
+  <button type="button" class="pill" data-filter="booked">Upcoming</button>
+  <button type="button" class="pill" data-filter="completed">Completed</button>
+  <button type="button" class="pill" data-filter="cancelled">Cancelled</button>
+  <button type="button" class="pill" data-filter="no_show">No-Show</button>
+</div>
+
+<div id="bookings-list">
+  <div class="card"><p class="empty">Loading your bookings...</p></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let allBookings = [];
+  let activeFilter = "all";
+
+  async function loadMyBookings() {
+    const user = await window.navReady;
+    const listEl = document.getElementById("bookings-list");
+    if (!user) {
+      listEl.innerHTML = `<div class="card"><p class="empty">Please <a href="/login">sign in</a> to view your bookings.</p></div>`;
+      return;
+    }
+
+    try {
+      allBookings = await apiFetch("/bookings/me");
+      document.getElementById("mk-total").textContent = allBookings.length;
+      document.getElementById("mk-booked").textContent = allBookings.filter((b) => b.status === "booked").length;
+      document.getElementById("mk-completed").textContent = allBookings.filter((b) => b.status === "completed").length;
+      document.getElementById("mk-cancelled").textContent = allBookings.filter((b) => b.status === "cancelled").length;
+      renderBookings();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function renderBookings() {
+    const listEl = document.getElementById("bookings-list");
+    const items = activeFilter === "all"
+      ? allBookings
+      : allBookings.filter((b) => b.status === activeFilter);
+
+    if (!items.length) {
+      listEl.innerHTML = `<div class="card"><p class="empty">No bookings in this view. <a href="/">Browse open slots</a>.</p></div>`;
+      return;
+    }
+
+    listEl.innerHTML = items.map((b) => {
+      const startIso = b.slot_starts_at;
+      const msUntil = startIso ? new Date(startIso).getTime() - Date.now() : 0;
+      const canCancel = b.status === "booked" && msUntil >= 2 * 3600 * 1000;
+      const insideCutoff = b.status === "booked" && !canCancel;
+
+      return `
+        <div class="card booking-card">
+          <div>
+            <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+              <strong style="font-size:1.02rem;">${escapeHtml(b.service_name || `Service #${b.service_id}`)}</strong>
+              <span class="badge badge-${b.status}">${b.status.replace("_", " ")}</span>
+              ${b.status === "booked" && startIso ? `<span class="countdown">${relativeTime(startIso)}</span>` : ""}
+            </div>
+            <p class="meta" style="margin:0.35rem 0 0;">
+              Booking #${b.id} &middot; ${formatDateTime(startIso)}
+              ${b.service_price != null ? ` &middot; <strong>${formatMoney(b.service_price)}</strong>` : ""}
+            </p>
+            ${insideCutoff ? `<p class="meta" style="margin:0.25rem 0 0; color:var(--warn);">Within 2-hour cancellation window</p>` : ""}
+          </div>
+          <div class="actions">
+            ${b.status === "booked"
+              ? `<button type="button" class="btn btn-danger btn-sm" data-cancel-id="${b.id}" ${canCancel ? "" : "disabled"}>Cancel Booking</button>`
+              : ""}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    listEl.querySelectorAll("button[data-cancel-id]").forEach((btn) => {
+      btn.onclick = () => cancelBooking(Number(btn.dataset.cancelId));
+    });
+  }
+
+  async function cancelBooking(bookingId) {
+    try {
+      await apiFetch(`/bookings/${bookingId}/cancel`, { method: "POST" });
+      showToast(`Booking #${bookingId} cancelled.`, "ok");
+      loadMyBookings();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  document.querySelectorAll(".pill[data-filter]").forEach((pill) => {
+    pill.onclick = () => {
+      activeFilter = pill.dataset.filter;
+      document.querySelectorAll(".pill[data-filter]").forEach((p) => p.classList.toggle("active", p === pill));
+      renderBookings();
+    };
+  });
+
+  loadMyBookings();
+
+  // Live SSE refresh & ticking countdowns
+  window.onLiveEvent((evt) => {
+    if (["booking.created", "booking.cancelled", "booking.status_updated"].includes(evt.type)) {
+      loadMyBookings();
+    }
+  });
+  setInterval(() => {
+    if (allBookings.length) renderBookings();
+  }, 30000);
+</script>
+{% endblock %}

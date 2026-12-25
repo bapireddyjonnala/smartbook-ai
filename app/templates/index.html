@@ -1,0 +1,395 @@
+{% extends "base.html" %}
+{% block title %}Book an Appointment — Booking &amp; Risk Studio{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <h1>Instant, Conflict-Free Appointments</h1>
+  <p>Reserve verified open slots protected by transactional row-level locking, with flexible cancellation up to 2 hours before start.</p>
+  <div class="hero-stats">
+    <div class="hero-stat"><strong id="stat-services">—</strong><span>Active Services</span></div>
+    <div class="hero-stat"><strong id="stat-slots">—</strong><span>Open Slots</span></div>
+    <div class="hero-stat"><strong>2 hrs</strong><span>Free Cancel Cutoff</span></div>
+    <div class="hero-stat"><strong>AI Ready</strong><span>No-Show Risk Engine</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="toolbar" style="margin-bottom:0.65rem;">
+    <h2 style="margin:0;">1. Choose a Service</h2>
+    <span id="catalog-count" class="meta" style="margin:0;"></span>
+  </div>
+  <div class="catalog-toolbar">
+    <div class="pill-bar" id="cat-pills">
+      <button type="button" class="pill active" data-cat="all">All</button>
+      <button type="button" class="pill" data-cat="salon">Hair &amp; Grooming</button>
+      <button type="button" class="pill" data-cat="spa">Spa &amp; Skin</button>
+      <button type="button" class="pill" data-cat="clinic">Clinic &amp; Health</button>
+      <button type="button" class="pill" data-cat="food">Food &amp; Dining</button>
+    </div>
+    <div class="catalog-controls">
+      <input type="search" id="service-search" placeholder="Search services..." />
+      <select id="service-sort" aria-label="Sort services">
+        <option value="default">Featured</option>
+        <option value="price_asc">Price: Low to High</option>
+        <option value="price_desc">Price: High to Low</option>
+        <option value="duration_asc">Shortest First</option>
+      </select>
+    </div>
+  </div>
+  <div id="services-grid" class="grid">
+    <p class="empty">Loading services...</p>
+  </div>
+</section>
+
+<section id="booking-panel" class="hidden">
+  <h2 id="slots-heading">2. Pick a Date &amp; Time</h2>
+  <div class="booking-layout">
+    <div class="card">
+      <div class="toolbar">
+        <span class="meta" style="margin:0;">Filter by date</span>
+        <select id="date-filter" style="width:auto; margin:0;">
+          <option value="">All upcoming dates</option>
+        </select>
+      </div>
+      <div id="slots-groups">
+        <p class="empty">Loading slots...</p>
+      </div>
+    </div>
+
+    <aside class="card summary-card">
+      <h2>Booking Summary</h2>
+      <div id="summary-empty" class="empty">Select a time slot chip to review and confirm your booking.</div>
+      <div id="summary-details" class="hidden">
+        <div class="summary-row"><span>Service</span><strong id="sum-service"></strong></div>
+        <div class="summary-row"><span>Duration</span><strong id="sum-duration"></strong></div>
+        <div class="summary-row"><span>Date &amp; Time</span><strong id="sum-when"></strong></div>
+        <div class="summary-row"><span>Availability</span><strong id="sum-cap"></strong></div>
+        <div class="summary-row" style="border-bottom:none; padding-top:0.75rem;">
+          <span>Price</span>
+          <strong id="sum-price" style="font-size:1.2rem;"></strong>
+        </div>
+        <button type="button" id="confirm-booking-btn" class="btn" style="width:100%; margin-top:0.9rem;">
+          Confirm Booking
+        </button>
+        <p class="meta" style="margin:0.65rem 0 0; font-size:0.78rem; text-align:center;">
+          Free cancellation up to 2 hours before start.
+        </p>
+      </div>
+    </aside>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const SERVICE_META = {
+    "Haircut": { icon: "&#9986;", cat: "salon", label: "Hair & Grooming" },
+    "Coloring": { icon: "&#127912;", cat: "salon", label: "Hair & Grooming" },
+    "Beard Trim & Styling": { icon: "&#129492;", cat: "salon", label: "Hair & Grooming" },
+    "Keratin / Smoothening": { icon: "&#10024;", cat: "salon", label: "Hair & Grooming" },
+    "Bridal / Event Makeover": { icon: "&#128142;", cat: "salon", label: "Hair & Grooming" },
+    "Hair Spa & Deep Conditioning": { icon: "&#128167;", cat: "spa", label: "Spa & Skin" },
+    "Facial & Skin Cleanup": { icon: "&#127800;", cat: "spa", label: "Spa & Skin" },
+    "Head & Shoulder Massage": { icon: "&#128588;", cat: "spa", label: "Spa & Skin" },
+    "Skin / Dermatology Consult": { icon: "&#129658;", cat: "spa", label: "Spa & Skin" },
+    "Consultation": { icon: "&#128197;", cat: "clinic", label: "Clinic & Health" },
+    "General Checkup": { icon: "&#129657;", cat: "clinic", label: "Clinic & Health" },
+    "Follow-up Visit": { icon: "&#128337;", cat: "clinic", label: "Clinic & Health" },
+    "Dental Cleaning": { icon: "&#129463;", cat: "clinic", label: "Clinic & Health" },
+    "Physiotherapy Session": { icon: "&#127939;", cat: "clinic", label: "Clinic & Health" },
+    "Lab Test / Health Package": { icon: "&#129514;", cat: "clinic", label: "Clinic & Health" },
+    "Table Reservation (2 Guests)": { icon: "&#127869;", cat: "food", label: "Food & Dining" },
+    "Family Table (4-6 Guests)": { icon: "&#127858;", cat: "food", label: "Food & Dining" },
+    "Chef's Tasting Menu": { icon: "&#128104;&#8205;&#127859;", cat: "food", label: "Food & Dining" },
+    "Weekend Brunch Buffet": { icon: "&#129360;", cat: "food", label: "Food & Dining" },
+    "Private Dining Room (8-12)": { icon: "&#127870;", cat: "food", label: "Food & Dining" },
+    "Coffee Tasting / Barista Workshop": { icon: "&#9749;", cat: "food", label: "Food & Dining" },
+    "Candlelight Dinner Setup": { icon: "&#128367;", cat: "food", label: "Food & Dining" },
+  };
+  let allServices = [];
+  let slotCountsById = {};
+  let activeCategory = "all";
+  let selectedService = null;
+  let selectedSlot = null;
+  let currentSlots = [];
+
+  function getServiceMeta(name) {
+    return SERVICE_META[name] || { icon: "&#10024;", cat: "salon", label: "Studio" };
+  }
+
+  function renderServicesGrid() {
+    const grid = document.getElementById("services-grid");
+    const term = document.getElementById("service-search").value.trim().toLowerCase();
+    const sortBy = document.getElementById("service-sort").value;
+
+    let items = allServices.filter((svc) => {
+      const meta = getServiceMeta(svc.name);
+      if (activeCategory !== "all" && meta.cat !== activeCategory) return false;
+      if (term && !svc.name.toLowerCase().includes(term)) return false;
+      return true;
+    });
+
+    if (sortBy === "price_asc") items = [...items].sort((a, b) => Number(a.price) - Number(b.price));
+    else if (sortBy === "price_desc") items = [...items].sort((a, b) => Number(b.price) - Number(a.price));
+    else if (sortBy === "duration_asc") items = [...items].sort((a, b) => a.duration_minutes - b.duration_minutes);
+
+    document.getElementById("catalog-count").textContent = `${items.length} of ${allServices.length} services`;
+
+    if (!items.length) {
+      grid.innerHTML = `<p class="empty">No services match your filter.</p>`;
+      return;
+    }
+
+    grid.innerHTML = "";
+    items.forEach((svc) => {
+      const meta = getServiceMeta(svc.name);
+      const openCount = slotCountsById[svc.id] ?? 0;
+      const card = document.createElement("div");
+      card.className = "card service-card" + (selectedService && selectedService.id === svc.id ? " selected" : "");
+      card.dataset.serviceId = svc.id;
+      card.innerHTML = `
+        <div>
+          <div class="service-top">
+            <div class="service-icon">${meta.icon}</div>
+            <span class="cat-tag cat-${meta.cat}">${escapeHtml(meta.label)}</span>
+          </div>
+          <h2>${escapeHtml(svc.name)}</h2>
+          <p class="meta">${svc.duration_minutes} min &middot; ${openCount} open slot${openCount === 1 ? "" : "s"}</p>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
+          <span class="service-price">${formatMoney(svc.price)}</span>
+          <button type="button" class="btn btn-sm">${selectedService && selectedService.id === svc.id ? "Selected" : "Choose"}</button>
+        </div>
+      `;
+      card.onclick = () => selectService(svc);
+      grid.appendChild(card);
+    });
+  }
+
+  async function loadServices() {
+    const grid = document.getElementById("services-grid");
+    try {
+      allServices = await apiFetch("/services");
+      document.getElementById("stat-services").textContent = allServices.length;
+
+      if (!allServices.length) {
+        grid.innerHTML = `<p class="empty">No active services available yet.</p>`;
+        document.getElementById("stat-slots").textContent = "0";
+        return;
+      }
+
+      const slotLists = await Promise.all(
+        allServices.map((s) => apiFetch(`/services/${s.id}/slots`).catch(() => []))
+      );
+      slotCountsById = {};
+      let totalOpen = 0;
+      allServices.forEach((s, idx) => {
+        const count = slotLists[idx].filter((x) => x.remaining_capacity > 0).length;
+        slotCountsById[s.id] = count;
+        totalOpen += count;
+      });
+      document.getElementById("stat-slots").textContent = totalOpen;
+      renderServicesGrid();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  document.querySelectorAll("#cat-pills .pill").forEach((pill) => {
+    pill.onclick = () => {
+      activeCategory = pill.dataset.cat;
+      document.querySelectorAll("#cat-pills .pill").forEach((p) => p.classList.toggle("active", p === pill));
+      renderServicesGrid();
+    };
+  });
+  document.getElementById("service-search").oninput = renderServicesGrid;
+  document.getElementById("service-sort").onchange = renderServicesGrid;
+
+  async function selectService(svc) {
+    selectedService = svc;
+    selectedSlot = null;
+    updateSummary();
+
+    document.querySelectorAll("#services-grid .card").forEach((c) => {
+      c.classList.toggle("selected", Number(c.dataset.serviceId) === svc.id);
+    });
+
+    const panel = document.getElementById("booking-panel");
+    panel.classList.remove("hidden");
+    document.getElementById("slots-heading").textContent = `2. Pick a Date & Time — ${svc.name}`;
+    document.getElementById("slots-groups").innerHTML = `<p class="empty">Loading open slots...</p>`;
+    panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    try {
+      currentSlots = await apiFetch(`/services/${svc.id}/slots`);
+      populateDateFilter(currentSlots);
+      renderSlotGroups();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  }
+
+  function populateDateFilter(slots) {
+    const select = document.getElementById("date-filter");
+    const uniqueDates = [...new Set(slots.map((s) => s.starts_at.slice(0, 10)))];
+    select.innerHTML = `<option value="">All upcoming dates (${uniqueDates.length})</option>` +
+      uniqueDates.map((d) => `<option value="${d}">${formatDateHeading(d + "T12:00:00Z")}</option>`).join("");
+  }
+
+  function renderSlotGroups() {
+    const wrap = document.getElementById("slots-groups");
+    const filterDate = document.getElementById("date-filter").value;
+    const filtered = filterDate
+      ? currentSlots.filter((s) => s.starts_at.slice(0, 10) === filterDate)
+      : currentSlots;
+
+    if (!filtered.length) {
+      wrap.innerHTML = `<p class="empty">No open upcoming slots match this selection.</p>`;
+      return;
+    }
+
+    const grouped = new Map();
+    for (const slot of filtered) {
+      const key = slot.starts_at.slice(0, 10);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(slot);
+    }
+
+    wrap.innerHTML = "";
+    for (const [dateKey, slots] of grouped.entries()) {
+      const groupDiv = document.createElement("div");
+      groupDiv.className = "date-group";
+      groupDiv.innerHTML = `<div class="date-group-label">${formatDateHeading(dateKey + "T12:00:00Z")}</div>`;
+      const chips = document.createElement("div");
+      chips.className = "slot-chips";
+
+      for (const slot of slots) {
+        const full = slot.remaining_capacity <= 0;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.slotId = slot.id;
+        btn.className = "slot-chip" + (selectedSlot && selectedSlot.id === slot.id ? " selected" : "");
+        btn.disabled = full;
+        btn.innerHTML = `
+          <span class="slot-time">${formatTime(slot.starts_at)}</span>
+          <span class="slot-cap">${full ? "Full" : `${slot.remaining_capacity}/${slot.capacity} open`}</span>
+        `;
+        btn.onclick = () => {
+          selectedSlot = slot;
+          renderSlotGroups();
+          updateSummary();
+        };
+        chips.appendChild(btn);
+      }
+      groupDiv.appendChild(chips);
+      wrap.appendChild(groupDiv);
+    }
+  }
+
+  function updateSummary() {
+    const emptyEl = document.getElementById("summary-empty");
+    const detailsEl = document.getElementById("summary-details");
+    if (!selectedService || !selectedSlot) {
+      emptyEl.classList.remove("hidden");
+      detailsEl.classList.add("hidden");
+      return;
+    }
+    emptyEl.classList.add("hidden");
+    detailsEl.classList.remove("hidden");
+    document.getElementById("sum-service").textContent = selectedService.name;
+    document.getElementById("sum-duration").textContent = `${selectedService.duration_minutes} min`;
+    document.getElementById("sum-when").textContent = formatDateTime(selectedSlot.starts_at);
+    document.getElementById("sum-cap").textContent = `${selectedSlot.remaining_capacity} of ${selectedSlot.capacity} left`;
+    document.getElementById("sum-price").textContent = formatMoney(selectedService.price);
+  }
+
+  document.getElementById("date-filter").onchange = renderSlotGroups;
+
+  document.getElementById("confirm-booking-btn").onclick = async () => {
+    if (!selectedSlot) return;
+    if (!getToken()) {
+      showToast("Please sign in to confirm your booking.", "info");
+      setTimeout(() => { window.location.href = "/login"; }, 700);
+      return;
+    }
+    const btn = document.getElementById("confirm-booking-btn");
+    btn.disabled = true;
+    btn.textContent = "Reserving...";
+    try {
+      await apiFetch("/bookings", {
+        method: "POST",
+        body: JSON.stringify({ slot_id: selectedSlot.id }),
+      });
+      showToast("Booking confirmed! Redirecting to My Bookings...", "ok");
+      selectedSlot = null;
+      await selectService(selectedService);
+      loadServices();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Confirm Booking";
+    }
+  };
+
+  loadServices();
+
+  // Instant cross-tab live updates via SSE
+  window.onLiveEvent((evt) => {
+    const type = evt.type;
+    const data = evt.data || {};
+
+    if (type === "service.updated" || type === "slot.created") {
+      loadServices();
+      if (selectedService && (!data.service_id || data.service_id === selectedService.id)) {
+        apiFetch(`/services/${selectedService.id}/slots`).then((fresh) => {
+          currentSlots = fresh;
+          populateDateFilter(fresh);
+          renderSlotGroups();
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    if (type === "booking.created" || type === "booking.cancelled" || type === "slot.updated") {
+      loadServices();
+      if (selectedService && data.service_id === selectedService.id) {
+        const idx = currentSlots.findIndex((s) => s.id === data.slot_id);
+        if (idx !== -1) {
+          if (data.is_blocked) {
+            currentSlots.splice(idx, 1);
+            if (selectedSlot && selectedSlot.id === data.slot_id) {
+              selectedSlot = null;
+              showToast("The slot you selected was just blocked.", "info");
+            }
+          } else {
+            currentSlots[idx] = {
+              ...currentSlots[idx],
+              booked_count: data.booked_count,
+              remaining_capacity: data.remaining_capacity,
+              capacity: data.capacity ?? currentSlots[idx].capacity,
+            };
+            if (selectedSlot && selectedSlot.id === data.slot_id) {
+              selectedSlot = currentSlots[idx];
+              if (selectedSlot.remaining_capacity <= 0) {
+                selectedSlot = null;
+                showToast("That slot just filled up in real time.", "info");
+              }
+            }
+          }
+          renderSlotGroups();
+          updateSummary();
+          const chip = document.querySelector(`.slot-chip[data-slot-id="${data.slot_id}"]`);
+          if (chip) chip.classList.add("slot-flash");
+        } else {
+          apiFetch(`/services/${selectedService.id}/slots`).then((fresh) => {
+            currentSlots = fresh;
+            populateDateFilter(fresh);
+            renderSlotGroups();
+          }).catch(() => {});
+        }
+      }
+    }
+  });
+</script>
+{% endblock %}
